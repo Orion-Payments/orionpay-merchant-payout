@@ -9,7 +9,6 @@ import orionpay.merchant.payout.domain.model.SettlementEntry;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 @Repository
 @RequiredArgsConstructor
@@ -35,19 +34,28 @@ public class SettlementRepositoryAdapter implements SettlementRepositoryPort {
     }
 
     @Override
-    public void updateStatusToPaid(List<UUID> settlementIds, LocalDateTime paidAt, UUID payoutCorrelationId) {
-        String sql = "UPDATE ops.settlement_entry SET status = 'PAID', paid_at = ?, updated_at = ? WHERE id = ANY(?)";
-        jdbcTemplate.update(sql, paidAt, LocalDateTime.now(), 
-                settlementIds.toArray(new UUID[0]));
+    public void updateStatusToPaid(List<UUID> settlementIds, LocalDateTime paidAt, UUID payoutInstructionId) {
+        String sql = "UPDATE ops.settlement_entry " +
+                     "SET status = 'PAID', " +
+                     "    paid_at = ?, " +
+                     "    updated_at = ?, " +
+                     "    payout_instruction_id = ? " +
+                     "WHERE id = ANY(?)";
         
-        // Note: In a real scenario, we might want to store the correlation_id in a separate column or 
-        // a related payout table as suggested by the schema (accounting.payout).
-        // The prompt mentions "payout_correlation_id unique for each lojista/dia".
+        jdbcTemplate.update(sql, 
+                paidAt, 
+                LocalDateTime.now(), 
+                payoutInstructionId, 
+                settlementIds.toArray(new UUID[0]));
     }
 
     @Override
     public void updateStatusToError(List<UUID> settlementIds, String errorReason) {
-        String sql = "UPDATE ops.settlement_entry SET status = 'PAYMENT_ERROR', updated_at = ? WHERE id = ANY(?)";
+        String sql = "UPDATE ops.settlement_entry " +
+                     "SET status = 'PAYMENT_ERROR', " +
+                     "    updated_at = ? " +
+                     "WHERE id = ANY(?)";
+
         jdbcTemplate.update(sql, LocalDateTime.now(), settlementIds.toArray(new UUID[0]));
     }
 }
