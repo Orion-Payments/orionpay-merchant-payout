@@ -18,22 +18,18 @@ public class BankGatewayClientAdapter implements BankGatewayClient {
                  instruction.externalReference(), instruction.totalAmount());
 
         try {
-            // Simulando chamada de rede com retardo (network latency)
-            Thread.sleep(1000); 
+            Thread.sleep(500); 
 
-            // Simulação de Timeout: se o valor terminar em .99, simula um timeout de rede
             if (instruction.totalAmount().remainder(BigDecimal.ONE).equals(new BigDecimal("0.99"))) {
                 log.warn("Detectado comportamento de simulação de timeout para a referência: {}", instruction.externalReference());
                 return new BankPaymentResult(false, null, "TIMEOUT_NETWORK_SIMULATION", true);
             }
 
-            // Simulação de Rejeição Bancária: se o valor for exatamente 1000.00
             if (instruction.totalAmount().compareTo(new BigDecimal("1000.00")) == 0) {
                 log.error("Banco rejeitou o pagamento para a referência: {}. Motivo: CONTA_INVALIDA", instruction.externalReference());
                 return new BankPaymentResult(false, null, "CONTA_BANCARIA_INVALIDA", false);
             }
 
-            // Caso de Sucesso: Retorna um ID bancário simulado
             String bankId = "BANK-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
             log.info("Pagamento aceito pelo banco. ID Bancário: {}", bankId);
             
@@ -46,5 +42,18 @@ public class BankGatewayClientAdapter implements BankGatewayClient {
             log.error("Erro inesperado ao chamar o Gateway Bancário", e);
             return new BankPaymentResult(false, null, "FALHA_CONEXAO_GATEWAY", false);
         }
+    }
+
+    @Override
+    public BankPaymentResult verifyStatus(String externalReference) {
+        log.info("[Zelador] Consultando status no banco para referência: {}", externalReference);
+        
+        // Simulação: Se a referência contiver "TIMEOUT", assume que o pagamento NUNCA existiu no banco (ROLLBACK)
+        // Caso contrário, assume que foi pago com SUCESSO.
+        if (externalReference.contains("TIMEOUT")) {
+            return new BankPaymentResult(false, null, "NOT_FOUND_IN_BANK", false);
+        }
+        
+        return new BankPaymentResult(true, "BANK-RECONCILED-" + UUID.randomUUID().toString().substring(0, 4), null, false);
     }
 }

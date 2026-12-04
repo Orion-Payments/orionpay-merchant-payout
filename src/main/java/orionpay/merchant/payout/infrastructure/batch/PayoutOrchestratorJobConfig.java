@@ -28,7 +28,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class PayoutOrchestratorJobConfig {
 
-    private final JobRepository jobRepository;
     private final PlatformTransactionManager transactionManager;
     private final DataSource dataSource;
     private final ProcessMerchantPayoutUseCase processMerchantPayoutUseCase;
@@ -37,15 +36,15 @@ public class PayoutOrchestratorJobConfig {
     private final PayoutJobListener payoutJobListener;
 
     @Bean
-    public Job payoutJob(Step payoutStep) {
+    public Job payoutJob(JobRepository jobRepository, Step payoutStep) {
         return new JobBuilder("payoutOrchestratorJob", jobRepository)
-                .listener(payoutJobListener) // Adicionado o listener traduzido
+                .listener(payoutJobListener)
                 .start(payoutStep)
                 .build();
     }
 
     @Bean
-    public Step payoutStep() {
+    public Step payoutStep(JobRepository jobRepository) {
         return new StepBuilder("payoutStep", jobRepository)
                 .<List<SettlementEntry>, PayoutExecutionResult>chunk(1, transactionManager)
                 .reader(merchantSettlementReader())
@@ -77,7 +76,7 @@ public class PayoutOrchestratorJobConfig {
                     LocalDateTime now = LocalDateTime.now();
                     settlementRepositoryPort.updateStatusToPaid(result.settlementIds(), now, result.correlationId());
                     ledgerPort.recordDebit(result.merchantId(), result.totalAmount(), result.correlationId(), "Payout Lojista - " + now);
-                } else {
+                } else if (!List.of("PAYOUT_JA_EXISTE_HOJE", "CONFLITO_IDEMPOTENCIA_PAYOUT").contains(result.errorMessage())) {
                     log.warn("Persistindo falha no payout para o lojista: {}. Motivo: {}", result.merchantId(), result.errorMessage());
                     settlementRepositoryPort.updateStatusToError(result.settlementIds(), result.errorMessage());
                 }
