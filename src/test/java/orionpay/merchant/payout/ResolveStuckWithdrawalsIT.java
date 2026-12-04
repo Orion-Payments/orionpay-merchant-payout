@@ -45,12 +45,12 @@ class ResolveStuckWithdrawalsIT {
     static JdbcTemplate jdbc;
     static TransactionTemplate tx;
 
-    /** Banco falso: devolve o status configurado por saque e conta as consultas. */
-    final Map<UUID, BankStatus> bankAnswers = new HashMap<>();
+    /** Banco falso: responde pelo id fim a fim do PIX (FIN-09) e conta as consultas. */
+    final Map<String, BankStatus> bankAnswers = new HashMap<>();
     final AtomicInteger bankCalls = new AtomicInteger();
-    final BankGatewayClient bank = payoutId -> {
+    final BankGatewayClient bank = endToEndId -> {
         bankCalls.incrementAndGet();
-        return bankAnswers.getOrDefault(payoutId, BankStatus.UNKNOWN);
+        return bankAnswers.getOrDefault(endToEndId, BankStatus.UNKNOWN);
     };
 
     ResolveStuckWithdrawalsUseCase useCase;
@@ -69,6 +69,8 @@ class ResolveStuckWithdrawalsIT {
 
     @BeforeEach
     void setUp() {
+        // Cada teste parte sem saques: os que ficam WAITING num teste seriam consultados no ciclo do próximo.
+        jdbc.update("DELETE FROM accounting.payout");
         useCase = new ResolveStuckWithdrawalsUseCase(bank, new WithdrawalJdbcAdapter(jdbc), new LedgerAdapter(jdbc), tx);
         merchantId = UUID.randomUUID();
         accountId = UUID.randomUUID();
@@ -81,7 +83,7 @@ class ResolveStuckWithdrawalsIT {
     @Test
     void bankConfirmsPayment_completesWithoutNewLedgerEntry() {
         UUID payout = stuckWithdrawal("40.00", 10);
-        bankAnswers.put(payout, BankStatus.PAID);
+        bankAnswers.put(e2e(payout), BankStatus.PAID);
 
         useCase.run();
 
@@ -94,7 +96,7 @@ class ResolveStuckWithdrawalsIT {
     @Test
     void bankSaysNotPaid_failsAndGivesMoneyBackOnce() {
         UUID payout = stuckWithdrawal("40.00", 10);
-        bankAnswers.put(payout, BankStatus.NOT_PAID);
+        bankAnswers.put(e2e(payout), BankStatus.NOT_PAID);
 
         useCase.run();
         useCase.run(); // segunda passada não pode estornar de novo
@@ -118,7 +120,7 @@ class ResolveStuckWithdrawalsIT {
         jdbc.update("INSERT INTO accounting.ledger_entry (id, amount, type, journal_id, account_id, available_at, reference_key) VALUES (?, 40.00, 'CREDIT', ?, ?, now(), ?)",
                 UUID.randomUUID(), journal, accountId, "CREDIT:" + payout);
         jdbc.update("UPDATE accounting.ledger_account SET balance = 140.00 WHERE id = ?", accountId);
-        bankAnswers.put(payout, BankStatus.NOT_PAID);
+        bankAnswers.put(e2e(payout), BankStatus.NOT_PAID);
 
         useCase.run();
 
@@ -130,7 +132,7 @@ class ResolveStuckWithdrawalsIT {
     @Test
     void bankStillUnknown_keepsWaiting() {
         UUID payout = stuckWithdrawal("40.00", 10);
-        bankAnswers.put(payout, BankStatus.UNKNOWN);
+        bankAnswers.put(e2e(payout), BankStatus.UNKNOWN);
 
         useCase.run();
 
@@ -139,9 +141,22 @@ class ResolveStuckWithdrawalsIT {
     }
 
     @Test
+    void withdrawalWithoutEndToEndId_isNotSentToBank_andStaysWaiting() {
+        // Saque anterior ao FIN-09: sem o id do PIX não há como perguntar ao banco; fica para resolução manual.
+        UUID payout = stuckWithdrawal("40.00", 10);
+        jdbc.update("UPDATE accounting.payout SET external_reference = NULL WHERE id = ?", payout);
+
+        ResolveStuckWithdrawalsUseCase.Summary summary = useCase.run();
+
+        assertThat(status(payout)).isEqualTo("WAITING_BANK_CONFIRMATION");
+        assertThat(bankCalls.get()).isZero();
+        assertThat(summary.withoutEndToEndId()).isEqualTo(1);
+    }
+
+    @Test
     void recentWithdrawal_isNotTouched() {
         UUID payout = stuckWithdrawal("40.00", 1); // dentro da janela de 5 min: o merchant-service ainda pode concluir
-        bankAnswers.put(payout, BankStatus.NOT_PAID);
+        bankAnswers.put(e2e(payout), BankStatus.NOT_PAID);
 
         useCase.run();
 
@@ -153,13 +168,18 @@ class ResolveStuckWithdrawalsIT {
     private UUID stuckWithdrawal(String amount, int minutesAgo) {
         UUID payout = UUID.randomUUID();
         Timestamp created = Timestamp.valueOf(LocalDateTime.now().minusMinutes(minutesAgo));
-        jdbc.update("INSERT INTO accounting.payout (id, amount, created_at, merchant_id, pix_key, status) VALUES (?, ?, ?, ?, 'chave@pix', 'WAITING_BANK_CONFIRMATION')",
-                payout, new BigDecimal(amount), created, merchantId);
+        jdbc.update("INSERT INTO accounting.payout (id, amount, created_at, merchant_id, pix_key, status, external_reference) VALUES (?, ?, ?, ?, 'chave@pix', 'WAITING_BANK_CONFIRMATION', ?)",
+                payout, new BigDecimal(amount), created, merchantId, e2e(payout));
         UUID journal = UUID.randomUUID();
         jdbc.update("INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type) VALUES (?, now(), 'Saque', ?, 'TRANSACTION')", journal, payout);
         jdbc.update("INSERT INTO accounting.ledger_entry (id, amount, correlation_id, type, journal_id, account_id, available_at, reference_key) VALUES (?, ?, ?, 'DEBIT', ?, ?, now(), ?)",
                 UUID.randomUUID(), new BigDecimal(amount), payout, journal, accountId, "DEBIT:" + payout);
         return payout;
+    }
+
+    /** Id fim a fim do PIX gravado pelo merchant-service (FIN-09): 32 caracteres. */
+    private static String e2e(UUID payout) {
+        return ("E00000000202612042107" + payout.toString().replace("-", "")).substring(0, 32);
     }
 
     private String status(UUID payout) {
