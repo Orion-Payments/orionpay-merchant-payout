@@ -1,3 +1,8 @@
+server:
+  # Porta pr√≥pria: sem isso o Spring usaria 8080, que localmente √© do kafka-ui.
+  # Irm√£os: merchant 8085, reconciliation 8086, interchange 8087/8097, settlement 8088, analytics 8099.
+  port: ${SERVER_PORT:8090}
+
 spring:
   application:
     name: orionpay-merchant-payout
@@ -28,7 +33,7 @@ spring:
     jdbc:
       initialize-schema: never
 
-# ConfiguraÁıes customizadas da aplicaÁ„o
+# Configura√ß√µes customizadas da aplica√ß√£o
 app:
   payout:
     #cron: "0 0 9,15 * * ?"
