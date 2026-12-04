@@ -1,10 +1,16 @@
 package orionpay.merchant.payout.application.port.out;
 
-import java.math.BigDecimal;
-import java.util.UUID;
+import orionpay.merchant.payout.domain.model.StuckWithdrawal;
 
+/** Razão contábil (accounting.ledger_entry / ledger_account). */
 public interface LedgerPort {
-    BigDecimal getAvailableBalance(UUID merchantId);
-    void recordDebit(UUID merchantId, BigDecimal amount, UUID payoutCorrelationId, String description);
-    void recordCredit(UUID merchantId, BigDecimal amount, UUID payoutCorrelationId, String description);
+
+    /**
+     * Devolve ao lojista o valor reservado de um saque que o banco não pagou: lançamento CREDIT com
+     * reference_key 'CREDIT:&lt;id do saque&gt;' (a mesma chave do estorno do merchant-service) e saldo + valor,
+     * na mesma transação.
+     *
+     * @return false se o estorno já existia (a chave única do razão impede devolver duas vezes)
+     */
+    boolean reverseWithdrawal(StuckWithdrawal withdrawal);
 }
