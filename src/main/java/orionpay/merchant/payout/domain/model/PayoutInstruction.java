@@ -3,6 +3,7 @@ package orionpay.merchant.payout.domain.model;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 public record PayoutInstruction(
@@ -11,9 +12,10 @@ public record PayoutInstruction(
     BigDecimal totalAmount,
     LocalDate payoutDate,
     String externalReference,
-    String status, // PENDING, PROCESSING, COMPLETED, FAILED
+    String status, // PENDING, WAITING_BANK_CONFIRMATION, COMPLETED, FAILED
     String bankPayoutId,
     String errorMessage,
     LocalDateTime createdAt,
-    LocalDateTime updatedAt
+    LocalDateTime updatedAt,
+    List<UUID> settlementEntryIds
 ) {}

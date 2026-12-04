@@ -27,20 +27,25 @@ public class LedgerAdapter implements LedgerPort {
 
     @Override
     public void recordDebit(UUID merchantId, BigDecimal amount, UUID payoutCorrelationId, String description) {
-        // Create Journal Entry
+        processEntry(merchantId, amount, payoutCorrelationId, description, "DEBIT", amount.negate());
+    }
+
+    @Override
+    public void recordCredit(UUID merchantId, BigDecimal amount, UUID payoutCorrelationId, String description) {
+        processEntry(merchantId, amount, payoutCorrelationId, description, "CREDIT", amount);
+    }
+
+    private void processEntry(UUID merchantId, BigDecimal amount, UUID correlationId, String description, String type, BigDecimal balanceChange) {
         UUID journalId = UUID.randomUUID();
         jdbcTemplate.update("INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type) VALUES (?, ?, ?, ?, ?)",
-                journalId, LocalDateTime.now(), description, payoutCorrelationId, "PAYOUT");
+                journalId, LocalDateTime.now(), description, correlationId, "PAYOUT");
 
-        // Find Account ID
         UUID accountId = jdbcTemplate.queryForObject("SELECT account_id FROM accounting.ledger_account WHERE merchant_id = ?", UUID.class, merchantId);
 
-        // Record Ledger Entry (Debit)
         jdbcTemplate.update("INSERT INTO accounting.ledger_entry (id, amount, correlation_id, created_at, description, type, journal_id, account_id, available_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                UUID.randomUUID(), amount, payoutCorrelationId, LocalDateTime.now(), description, "DEBIT", journalId, accountId, LocalDateTime.now(), 0);
+                UUID.randomUUID(), amount, correlationId, LocalDateTime.now(), description, type, journalId, accountId, LocalDateTime.now(), 0);
 
-        // Update Account Balance
-        jdbcTemplate.update("UPDATE accounting.ledger_account SET balance = balance - ?, last_update = ?, version = version + 1 WHERE merchant_id = ?",
-                amount, LocalDateTime.now(), merchantId);
+        jdbcTemplate.update("UPDATE accounting.ledger_account SET balance = balance + ?, last_update = ?, version = version + 1 WHERE merchant_id = ?",
+                balanceChange, LocalDateTime.now(), merchantId);
     }
 }

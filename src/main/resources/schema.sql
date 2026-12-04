@@ -17,11 +17,12 @@ CREATE TABLE IF NOT EXISTS ops.payout_instruction (
     total_amount NUMERIC(19, 4) NOT NULL,
     payout_date DATE NOT NULL DEFAULT CURRENT_DATE,
     external_reference VARCHAR(255) NOT NULL,
-    status VARCHAR(50) NOT NULL, -- PENDING, PROCESSING, COMPLETED, FAILED
+    status VARCHAR(50) NOT NULL, -- PENDING, WAITING_BANK_CONFIRMATION, COMPLETED, FAILED
     bank_payout_id VARCHAR(255),
     error_message TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_DATE,
     updated_at TIMESTAMP DEFAULT CURRENT_DATE,
+    settlement_entry_ids UUID[], -- IDs das parcelas vinculadas para facilitar reprocessamento
     -- Constraint de Idempotência: Apenas um payout por lojista por dia
     CONSTRAINT uk_merchant_payout_day UNIQUE (merchant_id, payout_date)
 );

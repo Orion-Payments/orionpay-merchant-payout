@@ -1,0 +1,44 @@
+spring:
+  application:
+    name: orionpay-merchant-payout
+  
+  main:
+    allow-bean-definition-overriding: true # Permite que nossa BatchConfig sobrescreva o JobRepository padrão
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orion_payments?currentSchema=core,ops,sales,accounting,audit
+    username: postgres
+    password: admin
+    driver-class-name: org.postgresql.Driver
+
+  sql:
+    init:
+      mode: always
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: false
+        default_schema: ops
+
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: never
+
+# Configurações customizadas da aplicação
+app:
+  payout:
+    cron: "0 * * * * ?"
+
+logging:
+  level:
+    root: INFO
+    orionpay.merchant.payout: DEBUG
+    org.springframework.batch: INFO
+    org.springframework.jdbc.datasource.init: DEBUG
