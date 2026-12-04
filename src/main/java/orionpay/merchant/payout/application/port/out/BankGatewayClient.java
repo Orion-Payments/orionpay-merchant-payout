@@ -1,13 +1,21 @@
 package orionpay.merchant.payout.application.port.out;
 
-import orionpay.merchant.payout.domain.model.PayoutInstruction;
 import java.util.UUID;
 
+/**
+ * Consulta ao banco sobre um saque PIX que o merchant-service enviou e não teve resposta (timeout).
+ * O payout não envia pagamentos: quem envia é o merchant-service, no momento do saque.
+ */
 public interface BankGatewayClient {
-    BankPaymentResult sendPayment(PayoutInstruction instruction);
-    
-    // Novo método para verificar status de pagamento pendente
-    BankPaymentResult verifyStatus(String externalReference);
 
-    record BankPaymentResult(boolean success, String bankPayoutId, String errorMessage, boolean isTimeout) {}
+    BankStatus verifyWithdrawal(UUID payoutId);
+
+    enum BankStatus {
+        /** O banco confirma que o PIX foi pago. */
+        PAID,
+        /** O banco confirma que o PIX não existe ou foi rejeitado: o dinheiro não saiu. */
+        NOT_PAID,
+        /** O banco ainda não sabe dizer (ou não respondeu): tentar de novo no próximo ciclo. */
+        UNKNOWN
+    }
 }

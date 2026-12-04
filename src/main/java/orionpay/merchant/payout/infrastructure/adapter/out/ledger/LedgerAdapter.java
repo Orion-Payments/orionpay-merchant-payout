@@ -4,48 +4,55 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import orionpay.merchant.payout.application.port.out.LedgerPort;
+import orionpay.merchant.payout.domain.model.StuckWithdrawal;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.UUID;
 
+/**
+ * Lançamentos do payout no razão. Roda dentro da transação aberta pelo caso de uso.
+ *
+ * Convenção do merchant-service: reference_key = '&lt;TIPO&gt;:&lt;correlation_id&gt;', com índice único
+ * (ux_ledger_entry_reference_key). O estorno de saque usa 'CREDIT:&lt;id do saque&gt;', a mesma chave que o
+ * WithdrawMoneyUseCase.failPayout grava: se um dos dois serviços já devolveu, o outro não devolve de novo.
+ * Numa corrida entre os dois, o índice único rejeita o segundo e a transação inteira volta.
+ */
 @Component
 @RequiredArgsConstructor
 public class LedgerAdapter implements LedgerPort {
 
-    private final JdbcTemplate jdbcTemplate;
+    private final JdbcTemplate jdbc;
 
     @Override
-    public BigDecimal getAvailableBalance(UUID merchantId) {
-        String sql = "SELECT balance FROM accounting.ledger_account WHERE merchant_id = ?";
-        try {
-            return jdbcTemplate.queryForObject(sql, BigDecimal.class, merchantId);
-        } catch (Exception e) {
-            return BigDecimal.ZERO;
+    public boolean reverseWithdrawal(StuckWithdrawal withdrawal) {
+        String referenceKey = "CREDIT:" + withdrawal.id();
+        Integer existing = jdbc.queryForObject(
+                "SELECT count(*) FROM accounting.ledger_entry WHERE reference_key = ?", Integer.class, referenceKey);
+        if (existing != null && existing > 0) {
+            return false;
         }
-    }
 
-    @Override
-    public void recordDebit(UUID merchantId, BigDecimal amount, UUID payoutCorrelationId, String description) {
-        processEntry(merchantId, amount, payoutCorrelationId, description, "DEBIT", amount.negate());
-    }
+        // ledger_entry.account_id referencia ledger_account.id (não ledger_account.account_id).
+        UUID accountId = jdbc.query("SELECT id FROM accounting.ledger_account WHERE merchant_id = ?",
+                        (rs, i) -> rs.getObject("id", UUID.class), withdrawal.merchantId())
+                .stream().findFirst()
+                .orElseThrow(() -> new IllegalStateException("Lojista sem conta contábil: " + withdrawal.merchantId()));
 
-    @Override
-    public void recordCredit(UUID merchantId, BigDecimal amount, UUID payoutCorrelationId, String description) {
-        processEntry(merchantId, amount, payoutCorrelationId, description, "CREDIT", amount);
-    }
-
-    private void processEntry(UUID merchantId, BigDecimal amount, UUID correlationId, String description, String type, BigDecimal balanceChange) {
         UUID journalId = UUID.randomUUID();
-        jdbcTemplate.update("INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type) VALUES (?, ?, ?, ?, ?)",
-                journalId, LocalDateTime.now(), description, correlationId, "PAYOUT");
-
-        UUID accountId = jdbcTemplate.queryForObject("SELECT account_id FROM accounting.ledger_account WHERE merchant_id = ?", UUID.class, merchantId);
-
-        jdbcTemplate.update("INSERT INTO accounting.ledger_entry (id, amount, correlation_id, created_at, description, type, journal_id, account_id, available_at, version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                UUID.randomUUID(), amount, correlationId, LocalDateTime.now(), description, type, journalId, accountId, LocalDateTime.now(), 0);
-
-        jdbcTemplate.update("UPDATE accounting.ledger_account SET balance = balance + ?, last_update = ?, version = version + 1 WHERE merchant_id = ?",
-                balanceChange, LocalDateTime.now(), merchantId);
+        String description = "Estorno de Saque (banco não pagou) - Ref: " + withdrawal.id();
+        jdbc.update("""
+                INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type)
+                VALUES (?, now(), ?, ?, 'PAYOUT')""",
+                journalId, description, withdrawal.id());
+        jdbc.update("""
+                INSERT INTO accounting.ledger_entry
+                    (id, amount, correlation_id, created_at, description, type, version, journal_id, account_id, available_at, reference_key)
+                VALUES (?, ?, ?, now(), ?, 'CREDIT', 0, ?, ?, now(), ?)""",
+                UUID.randomUUID(), withdrawal.amount(), withdrawal.id(), description, journalId, accountId, referenceKey);
+        jdbc.update("""
+                UPDATE accounting.ledger_account
+                SET balance = balance + ?, version = version + 1, last_update = now()
+                WHERE id = ?""",
+                withdrawal.amount(), accountId);
+        return true;
     }
 }

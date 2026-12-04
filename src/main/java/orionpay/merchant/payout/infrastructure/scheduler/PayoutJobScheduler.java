@@ -11,6 +11,11 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 
+/**
+ * Único agendamento do payout: resolver os saques do merchant-service presos por timeout do banco.
+ * O pagamento a partir da agenda (payoutOrchestratorJob / payoutReprocessingJob) foi removido: quem tira
+ * dinheiro do saldo é o saque do merchant-service (ADR 0002 do merchant-service).
+ */
 @Slf4j
 @Configuration
 @EnableScheduling
@@ -18,27 +23,14 @@ import org.springframework.scheduling.annotation.Scheduled;
 public class PayoutJobScheduler {
 
     private final JobLauncher jobLauncher;
-    private final Job payoutJob;
-    private final Job payoutReprocessingJob;
+    private final Job stuckWithdrawalJob;
 
     @Scheduled(cron = "${app.payout.cron}")
-    @SchedulerLock(name = "payoutOrchestratorJob_lock", lockAtLeastFor = "PT1M", lockAtMostFor = "PT10M")
-    public void runPayoutJob() throws Exception {
-        log.info("### Agendador disparado: Tentando iniciar o processo de Payout...");
-        runJob(payoutJob);
-    }
-
-    @Scheduled(cron = "0 0/10 * * * ?") // Roda a cada 10 minutos
-    @SchedulerLock(name = "payoutReprocessingJob_lock", lockAtLeastFor = "PT1M", lockAtMostFor = "PT10M")
-    public void runReprocessingJob() throws Exception {
-        log.info("### Agendador disparado: Iniciando 'Zelador' de Payouts presos...");
-        runJob(payoutReprocessingJob);
-    }
-
-    private void runJob(Job job) throws Exception {
+    @SchedulerLock(name = "stuckWithdrawalJob_lock", lockAtLeastFor = "PT30S", lockAtMostFor = "PT10M")
+    public void runStuckWithdrawalJob() throws Exception {
         JobParameters params = new JobParametersBuilder()
                 .addLong("time", System.currentTimeMillis())
                 .toJobParameters();
-        jobLauncher.run(job, params);
+        jobLauncher.run(stuckWithdrawalJob, params);
     }
 }
