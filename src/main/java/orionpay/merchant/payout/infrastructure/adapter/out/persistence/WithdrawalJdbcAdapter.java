@@ -26,14 +26,15 @@ public class WithdrawalJdbcAdapter implements WithdrawalRepositoryPort {
     @Override
     public List<StuckWithdrawal> findStuck(Duration olderThan, int limit) {
         return jdbc.query("""
-                SELECT id, merchant_id, amount
+                SELECT id, merchant_id, amount, external_reference
                 FROM accounting.payout
                 WHERE status = ?
                   AND COALESCE(updated_at, created_at) < now() - make_interval(secs => ?)
                 ORDER BY created_at
                 LIMIT ?""",
                 (rs, i) -> new StuckWithdrawal(
-                        rs.getObject("id", UUID.class), rs.getObject("merchant_id", UUID.class), rs.getBigDecimal("amount")),
+                        rs.getObject("id", UUID.class), rs.getObject("merchant_id", UUID.class), rs.getBigDecimal("amount"),
+                        rs.getString("external_reference")),
                 WAITING, olderThan.toSeconds(), limit);
     }
 

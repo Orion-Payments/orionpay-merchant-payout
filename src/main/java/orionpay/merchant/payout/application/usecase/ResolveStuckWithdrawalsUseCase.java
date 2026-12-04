@@ -18,7 +18,9 @@ import java.time.Duration;
  * O merchant-service já reservou o saldo (DEBIT) antes de chamar o PIX. Então:
  * - banco pagou      -> COMPLETED, sem novo lançamento (debitar de novo tiraria o valor duas vezes);
  * - banco não pagou  -> FAILED e devolve o valor (CREDIT:&lt;id&gt;), uma única vez;
- * - banco não sabe   -> continua esperando; tenta de novo no próximo ciclo.
+ * - banco não sabe   -> continua esperando; tenta de novo no próximo ciclo;
+ * - sem id do PIX    -> saque anterior ao FIN-09: não há como perguntar ao banco; fica esperando e é alertado
+ *                       no log para resolução manual.
  *
  * A consulta ao banco fica fora da transação; status e lançamentos de cada saque andam juntos numa transação própria.
  */
@@ -44,10 +46,15 @@ public class ResolveStuckWithdrawalsUseCase {
     }
 
     public Summary run() {
-        int completed = 0, reversed = 0, waiting = 0, errors = 0;
+        int completed = 0, reversed = 0, waiting = 0, errors = 0, withoutEndToEndId = 0;
         for (StuckWithdrawal w : withdrawals.findStuck(STUCK_AFTER, BATCH_SIZE)) {
+            if (w.endToEndId() == null || w.endToEndId().isBlank()) {
+                withoutEndToEndId++;
+                log.warn("Saque {} preso sem id fim a fim do PIX (anterior ao FIN-09): resolver manualmente com o banco.", w.id());
+                continue;
+            }
             try {
-                BankStatus status = bank.verifyWithdrawal(w.id());
+                BankStatus status = bank.verifyWithdrawal(w.endToEndId());
                 switch (status) {
                     case PAID -> {
                         if (Boolean.TRUE.equals(tx.execute(s -> withdrawals.markCompleted(w.id())))) completed++;
@@ -62,7 +69,7 @@ public class ResolveStuckWithdrawalsUseCase {
                 log.error("Saque {} não resolvido neste ciclo: {}", w.id(), e.getMessage());
             }
         }
-        Summary summary = new Summary(completed, reversed, waiting, errors);
+        Summary summary = new Summary(completed, reversed, waiting, errors, withoutEndToEndId);
         if (summary.total() > 0) {
             log.info("Saques presos: {}", summary);
         }
@@ -80,9 +87,9 @@ public class ResolveStuckWithdrawalsUseCase {
         return true;
     }
 
-    public record Summary(int completed, int reversed, int stillWaiting, int errors) {
+    public record Summary(int completed, int reversed, int stillWaiting, int errors, int withoutEndToEndId) {
         public int total() {
-            return completed + reversed + stillWaiting + errors;
+            return completed + reversed + stillWaiting + errors + withoutEndToEndId;
         }
     }
 }

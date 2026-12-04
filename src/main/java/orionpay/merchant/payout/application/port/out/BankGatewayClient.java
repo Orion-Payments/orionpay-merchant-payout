@@ -1,14 +1,13 @@
 package orionpay.merchant.payout.application.port.out;
 
-import java.util.UUID;
-
 /**
  * Consulta ao banco sobre um saque PIX que o merchant-service enviou e não teve resposta (timeout).
  * O payout não envia pagamentos: quem envia é o merchant-service, no momento do saque.
  */
 public interface BankGatewayClient {
 
-    BankStatus verifyWithdrawal(UUID payoutId);
+    /** @param endToEndId id fim a fim do PIX que o merchant-service enviou ao banco (FIN-09) */
+    BankStatus verifyWithdrawal(String endToEndId);
 
     enum BankStatus {
         /** O banco confirma que o PIX foi pago. */
