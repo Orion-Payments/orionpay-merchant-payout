@@ -14,7 +14,8 @@ CREATE TABLE accounting.journal (
     created_at timestamp(6) without time zone NOT NULL,
     description character varying(255) NOT NULL,
     reference_id uuid NOT NULL,
-    reference_type character varying(255) NOT NULL
+    reference_type character varying(255) NOT NULL,
+    legacy boolean NOT NULL DEFAULT false            -- V7 (DB-04)
 );
 
 CREATE TABLE accounting.ledger_account (
@@ -24,9 +25,10 @@ CREATE TABLE accounting.ledger_account (
     balance numeric(19,2) NOT NULL,
     last_update timestamp(6) without time zone,
     account_id uuid NOT NULL UNIQUE,
-    merchant_id uuid NOT NULL UNIQUE REFERENCES core.merchant(id),
+    merchant_id uuid UNIQUE REFERENCES core.merchant(id),   -- V7: nulo nas contas da casa
     version bigint DEFAULT 0 NOT NULL,
-    created_at timestamp(6) without time zone
+    created_at timestamp(6) without time zone,
+    kind character varying(20) NOT NULL DEFAULT 'MERCHANT' -- V7 (DB-04)
 );
 
 CREATE TABLE accounting.ledger_entry (
@@ -40,19 +42,12 @@ CREATE TABLE accounting.ledger_entry (
     journal_id uuid NOT NULL REFERENCES accounting.journal(id),
     account_id uuid REFERENCES accounting.ledger_account(id),
     available_at timestamp without time zone NOT NULL,
-    reference_key character varying(150)
+    reference_key character varying(150),
+    side character varying(1)                         -- V7 (DB-04): D ou C
 );
 CREATE UNIQUE INDEX ux_ledger_entry_reference_key ON accounting.ledger_entry USING btree (reference_key) WHERE (reference_key IS NOT NULL);
 
-CREATE TABLE accounting.payout (
-    id uuid NOT NULL PRIMARY KEY,
-    amount numeric(38,2) NOT NULL,
-    completed_at timestamp(6) without time zone,
-    created_at timestamp(6) without time zone NOT NULL,
-    merchant_id uuid NOT NULL,
-    pix_key character varying(255) NOT NULL,
-    status character varying(255) NOT NULL,
-    updated_at timestamp(6) without time zone,
-    external_reference character varying(255),
-    CONSTRAINT payout_status_check CHECK (((status)::text = ANY (ARRAY['PENDING','PROCESSING','SUCCESS','FAILED','WAITING_BANK_CONFIRMATION','COMPLETED'])))
-);
+-- V7 (DB-04, ADR 0003 do merchant-service): conta da casa e trigger de journal balanceado (no COMMIT).
+INSERT INTO accounting.ledger_account (id, account_code, balance, account_id, merchant_id, kind)
+VALUES (gen_random_uuid(), 'HOUSE_PAYOUT', 0, gen_random_uuid(), NULL, 'HOUSE');
+-- A função e a trigger ficam em accounting-v7-trigger.sql: o ScriptUtils divide em ';' e quebraria o corpo $$...$$.

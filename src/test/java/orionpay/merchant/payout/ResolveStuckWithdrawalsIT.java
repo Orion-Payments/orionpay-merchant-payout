@@ -64,6 +64,9 @@ class ResolveStuckWithdrawalsIT {
             ScriptUtils.executeSqlScript(c, new ClassPathResource("db/accounting-real-schema.sql"));
         }
         jdbc = new JdbcTemplate(ds);
+        // Trigger da V7 (corpo $$...$$): executada inteira de uma vez
+        jdbc.execute(new String(new ClassPathResource("db/accounting-v7-trigger.sql").getInputStream().readAllBytes(),
+                java.nio.charset.StandardCharsets.UTF_8));
         tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
     }
 
@@ -109,16 +112,20 @@ class ResolveStuckWithdrawalsIT {
         assertThat(jdbc.queryForObject(
                 "SELECT j.reference_id FROM accounting.ledger_entry e JOIN accounting.journal j ON j.id = e.journal_id WHERE e.reference_key = ?",
                 UUID.class, "CREDIT:" + payout)).isEqualTo(payout);
+        // DB-04: contrapartida D em HOUSE_PAYOUT, mesmo valor e mesmo journal do estorno
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM accounting.ledger_entry h JOIN accounting.ledger_entry m ON m.journal_id = h.journal_id
+                WHERE h.reference_key = ? AND h.side = 'D' AND h.account_id = ?
+                  AND m.reference_key = ? AND m.side = 'C' AND m.amount = h.amount""", Integer.class,
+                "CREDIT:" + payout + ":HOUSE_PAYOUT", housePayout(), "CREDIT:" + payout)).isEqualTo(1);
     }
 
     @Test
     void merchantServiceAlreadyReversed_doesNotReverseAgain() {
         UUID payout = stuckWithdrawal("40.00", 10);
         // O merchant-service estornou (CREDIT:<id>) mas o status ficou preso
-        UUID journal = UUID.randomUUID();
-        jdbc.update("INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type) VALUES (?, now(), 'x', ?, 'PAYOUT')", journal, payout);
-        jdbc.update("INSERT INTO accounting.ledger_entry (id, amount, type, journal_id, account_id, available_at, reference_key) VALUES (?, 40.00, 'CREDIT', ?, ?, now(), ?)",
-                UUID.randomUUID(), journal, accountId, "CREDIT:" + payout);
+        // (partida dobrada, DB-04: CREDIT no lojista + contrapartida D em HOUSE_PAYOUT, na mesma transação)
+        balancedPair(payout, "40.00", "CREDIT", "C", "D");
         jdbc.update("UPDATE accounting.ledger_account SET balance = 140.00 WHERE id = ?", accountId);
         bankAnswers.put(e2e(payout), BankStatus.NOT_PAID);
 
@@ -170,11 +177,25 @@ class ResolveStuckWithdrawalsIT {
         Timestamp created = Timestamp.valueOf(LocalDateTime.now().minusMinutes(minutesAgo));
         jdbc.update("INSERT INTO accounting.payout (id, amount, created_at, merchant_id, pix_key, status, external_reference) VALUES (?, ?, ?, ?, 'chave@pix', 'WAITING_BANK_CONFIRMATION', ?)",
                 payout, new BigDecimal(amount), created, merchantId, e2e(payout));
-        UUID journal = UUID.randomUUID();
-        jdbc.update("INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type) VALUES (?, now(), 'Saque', ?, 'TRANSACTION')", journal, payout);
-        jdbc.update("INSERT INTO accounting.ledger_entry (id, amount, correlation_id, type, journal_id, account_id, available_at, reference_key) VALUES (?, ?, ?, 'DEBIT', ?, ?, now(), ?)",
-                UUID.randomUUID(), new BigDecimal(amount), payout, journal, accountId, "DEBIT:" + payout);
+        // Reserva como o merchant-service grava desde a V7 (DB-04): DEBIT no lojista + contrapartida C em HOUSE_PAYOUT
+        balancedPair(payout, amount, "DEBIT", "D", "C");
         return payout;
+    }
+
+    /** Lançamento do lojista + contrapartida em HOUSE_PAYOUT no mesmo journal e na mesma transação (a trigger confere no COMMIT). */
+    private void balancedPair(UUID payout, String amount, String type, String merchantSide, String houseSide) {
+        tx.executeWithoutResult(status -> {
+            UUID journal = UUID.randomUUID();
+            jdbc.update("INSERT INTO accounting.journal (id, created_at, description, reference_id, reference_type) VALUES (?, now(), 'Saque', ?, 'TRANSACTION')", journal, payout);
+            jdbc.update("INSERT INTO accounting.ledger_entry (id, amount, correlation_id, type, journal_id, account_id, available_at, reference_key, side) VALUES (?, ?, ?, ?, ?, ?, now(), ?, ?)",
+                    UUID.randomUUID(), new BigDecimal(amount), payout, type, journal, accountId, type + ":" + payout, merchantSide);
+            jdbc.update("INSERT INTO accounting.ledger_entry (id, amount, correlation_id, type, journal_id, account_id, available_at, reference_key, side) VALUES (?, ?, ?, ?, ?, ?, now(), ?, ?)",
+                    UUID.randomUUID(), new BigDecimal(amount), payout, type, journal, housePayout(), type + ":" + payout + ":HOUSE_PAYOUT", houseSide);
+        });
+    }
+
+    private UUID housePayout() {
+        return jdbc.queryForObject("SELECT id FROM accounting.ledger_account WHERE account_code = 'HOUSE_PAYOUT'", UUID.class);
     }
 
     /** Id fim a fim do PIX gravado pelo merchant-service (FIN-09): 32 caracteres. */
