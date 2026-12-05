@@ -45,9 +45,19 @@ public class LedgerAdapter implements LedgerPort {
                 journalId, description, withdrawal.id());
         jdbc.update("""
                 INSERT INTO accounting.ledger_entry
-                    (id, amount, correlation_id, created_at, description, type, version, journal_id, account_id, available_at, reference_key)
-                VALUES (?, ?, ?, now(), ?, 'CREDIT', 0, ?, ?, now(), ?)""",
+                    (id, amount, correlation_id, created_at, description, type, version, journal_id, account_id, available_at, reference_key, side)
+                VALUES (?, ?, ?, now(), ?, 'CREDIT', 0, ?, ?, now(), ?, 'C')""",
                 UUID.randomUUID(), withdrawal.amount(), withdrawal.id(), description, journalId, accountId, referenceKey);
+
+        // DB-04 (ADR 0003 do merchant-service): partida dobrada. O saque a pagar deixa de existir: contrapartida D em
+        // HOUSE_PAYOUT, no mesmo journal (sem ela a trigger trg_journal_balanced rejeita o journal no COMMIT).
+        UUID housePayout = jdbc.queryForObject(
+                "SELECT id FROM accounting.ledger_account WHERE account_code = 'HOUSE_PAYOUT'", UUID.class);
+        jdbc.update("""
+                INSERT INTO accounting.ledger_entry
+                    (id, amount, correlation_id, created_at, description, type, version, journal_id, account_id, available_at, reference_key, side)
+                VALUES (?, ?, ?, now(), ?, 'CREDIT', 0, ?, ?, now(), ?, 'D')""",
+                UUID.randomUUID(), withdrawal.amount(), withdrawal.id(), description, journalId, housePayout, referenceKey + ":HOUSE_PAYOUT");
         jdbc.update("""
                 UPDATE accounting.ledger_account
                 SET balance = balance + ?, version = version + 1, last_update = now()
